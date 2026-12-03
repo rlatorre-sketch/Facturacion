@@ -9,8 +9,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
-  security-events: write
 
 env:
   IMAGE_NAME: duoc/caso02-facturacion
@@ -30,6 +28,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Configurar Java 21
         uses: actions/setup-java@v5
@@ -70,7 +69,7 @@ jobs:
       - name: Ejecutar pruebas unitarias dentro de contenedor Docker Maven (IE7)
         run: |
           docker run --rm \
-            -v "${{ github.workspace }}:/app" \
+            -v "$GITHUB_WORKSPACE:/app" \
             -v "$HOME/.m2:/root/.m2" \
             -w /app maven:3.9-eclipse-temurin-21 \
             mvn -B -o test
@@ -82,7 +81,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ -n "$SONAR_TOKEN" ]; then
-            mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+            mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar \
               -Dsonar.projectKey=rlatorre-sketch_Facturacion \
               -Dsonar.organization=rlatorre-sketch \
               -Dsonar.host.url=https://sonarcloud.io \
@@ -107,37 +106,42 @@ jobs:
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Ejecutar script de auditoria DevSecOps (IE5/IE13)
         run: bash scripts/auditoria-cumplimiento.sh
 
-      - name: Validar manifiestos Kubernetes e Istio con Kubeconform
+      - name: Validar manifiestos Kubernetes e Istio con Kubeconform (Docker oficial)
         run: |
-          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar -xz
-          ./kubeconform -strict -summary k8s/
-          ./kubeconform -strict -summary \
+          docker run --rm -v "$GITHUB_WORKSPACE:/work:ro" -w /work \
+            ghcr.io/yannh/kubeconform:latest -strict -summary k8s/
+          docker run --rm -v "$GITHUB_WORKSPACE:/work:ro" -w /work \
+            ghcr.io/yannh/kubeconform:latest -strict -summary \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             istio/
 
       - name: Validar configuracion Prometheus y JSON de dashboards
         run: |
-          curl -sSL https://github.com/prometheus/prometheus/releases/download/v2.55.1/prometheus-2.55.1.linux-amd64.tar.gz | tar -xz
-          ./prometheus-2.55.1.linux-amd64/promtool check config observability/prometheus.yml
+          docker run --rm --entrypoint promtool \
+            -v "$GITHUB_WORKSPACE/observability:/obs:ro" \
+            prom/prometheus:v2.55.1 check config /obs/prometheus.yml
           python3 -m json.tool observability/cloudwatch-dashboard.json >/dev/null
           python3 -m json.tool observability/grafana-dashboard.json >/dev/null
           echo "Prometheus, CloudWatch JSON y Grafana JSON validos."
 
       - name: Escaneo de secretos con Gitleaks (IE8/IE9)
         run: |
-          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz
-          ./gitleaks detect --source . --no-git --verbose --redact
+          docker run --rm -v "$GITHUB_WORKSPACE:/work:ro" \
+            zricethezav/gitleaks:latest detect --source /work --no-git --verbose --redact
 
       - name: Escaneo de seguridad IaC (K8s, Istio, Dockerfile) con Trivy
         run: |
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
-          trivy config --severity HIGH,CRITICAL k8s/ istio/ Dockerfile
-          trivy config --severity CRITICAL --exit-code 1 k8s/ istio/ Dockerfile
+          docker run --rm -v "$GITHUB_WORKSPACE:/work:ro" -w /work \
+            ghcr.io/aquasecurity/trivy:latest config --severity HIGH,CRITICAL k8s/ istio/ Dockerfile
+          docker run --rm -v "$GITHUB_WORKSPACE:/work:ro" -w /work \
+            ghcr.io/aquasecurity/trivy:latest config --severity CRITICAL --exit-code 1 k8s/ istio/ Dockerfile
 
   security:
     name: IE6 - Escaneo de Seguridad con Bloqueo (Snyk)
@@ -146,6 +150,8 @@ jobs:
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Configurar Java 21
         uses: actions/setup-java@v5
@@ -154,21 +160,33 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - name: Snyk - Analisis de dependencias con bloqueo (High/Critical)
+      - name: Snyk - Analisis de dependencias con bloqueo (binario verificado SHA-256)
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        run: npx snyk test --severity-threshold=high
+        run: |
+          cd /tmp
+          curl --proto '=https' --tlsv1.2 -fsSL -O https://downloads.snyk.io/cli/stable/snyk-linux
+          curl --proto '=https' --tlsv1.2 -fsSL -O https://downloads.snyk.io/cli/stable/snyk-linux.sha256
+          sha256sum -c snyk-linux.sha256
+          chmod +x snyk-linux
+          cd "$GITHUB_WORKSPACE"
+          /tmp/snyk-linux test --severity-threshold=high
 
   build:
     name: IE1/IE2 - Build Docker, Trivy y Registry
     runs-on: ubuntu-latest
     needs: [compliance, security]
+    permissions:
+      contents: read
+      packages: write
     outputs:
       build_duration: ${{ steps.docker_build.outputs.duration_sec }}
       registry_status: ${{ steps.publish.outputs.registry_status }}
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Construir imagen Docker optimizada
         id: docker_build
@@ -180,24 +198,31 @@ jobs:
 
       - name: Trivy - Escaneo de vulnerabilidades en imagen Docker con bloqueo (IE8/IE9)
         run: |
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
+          docker save "${IMAGE_NAME}:${IMAGE_TAG}" -o facturacion-image.tar
+          chmod 644 facturacion-image.tar
           echo "=== Reporte completo de imagen (OS + librerias) ==="
-          trivy image --severity HIGH,CRITICAL --format table "${IMAGE_NAME}:${IMAGE_TAG}" | tee trivy-image-report.txt
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" \
+            ghcr.io/aquasecurity/trivy:latest image --input /work/facturacion-image.tar \
+            --severity HIGH,CRITICAL --format table | tee trivy-image-report.txt
           echo "=== Gate de bloqueo: vulnerabilidades CRITICAL corregibles en SO base ==="
-          trivy image --pkg-types os --ignore-unfixed --severity CRITICAL --exit-code 1 "${IMAGE_NAME}:${IMAGE_TAG}"
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" \
+            ghcr.io/aquasecurity/trivy:latest image --input /work/facturacion-image.tar \
+            --pkg-types os --ignore-unfixed --severity CRITICAL --exit-code 1
+          rm -f facturacion-image.tar
 
       - name: Publicar imagen en Container Registry (GHCR + Docker Hub / AWS ECR)
         id: publish
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
         run: |
           STATUS="Build verificado"
-          if [ "${{ github.event_name }}" = "push" ]; then
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-            GHCR_IMG="ghcr.io/${{ github.repository_owner }}/facturacion-svc"
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            GHCR_IMG="ghcr.io/${GITHUB_REPOSITORY_OWNER}/facturacion-svc"
             docker tag "${IMAGE_NAME}:${GITHUB_SHA}" "${GHCR_IMG}:${GITHUB_SHA}"
             docker tag "${IMAGE_NAME}:${GITHUB_SHA}" "${GHCR_IMG}:latest"
             docker push "${GHCR_IMG}:${GITHUB_SHA}"
@@ -234,6 +259,8 @@ jobs:
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: 1. Validar stack Docker Compose + Prometheus y medir recursos reales
         run: |
@@ -259,9 +286,11 @@ jobs:
         run: |
           START_TS=$(date +%s)
 
-          curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.25.0/kind-linux-amd64
-          chmod +x ./kind
-          sudo mv ./kind /usr/local/bin/kind
+          if ! command -v kind >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.25.0/kind-linux-amd64
+            chmod +x /tmp/kind
+            sudo mv /tmp/kind /usr/local/bin/kind
+          fi
 
           kind create cluster --name ep02-cluster --wait 90s
           kind load docker-image "${IMAGE_NAME}:${IMAGE_TAG}" --name ep02-cluster
@@ -290,8 +319,8 @@ jobs:
           curl -fsS http://127.0.0.1:18080/ >/dev/null || true
           curl -fsS http://127.0.0.1:18080/actuator/prometheus > k8s-prometheus-metrics.txt
 
-          ERR_4XX=$(grep -E '^http_server_requests_seconds_count.*status="4' k8s-prometheus-metrics.txt | wc -l || true)
-          ERR_5XX=$(grep -E '^http_server_requests_seconds_count.*status="5' k8s-prometheus-metrics.txt | wc -l || true)
+          ERR_4XX=$(grep -cE '^http_server_requests_seconds_count.*status="4' k8s-prometheus-metrics.txt || true)
+          ERR_5XX=$(grep -cE '^http_server_requests_seconds_count.*status="5' k8s-prometheus-metrics.txt || true)
 
           kill "$PF_PID" || true
           kind delete cluster --name ep02-cluster
@@ -320,24 +349,35 @@ jobs:
           fi
 
       - name: 4. Generar Dashboard Visual de Observabilidad y Metricas CI/CD (IE3/IE12)
+        env:
+          TEST_DURATION: ${{ needs.tests.outputs.duration_sec }}
+          BUILD_DURATION: ${{ needs.build.outputs.build_duration }}
+          DEPLOY_DURATION: ${{ steps.k8s_deploy.outputs.deploy_duration }}
+          TEST_COUNT: ${{ needs.tests.outputs.test_count }}
+          COVERAGE: ${{ needs.tests.outputs.coverage }}
+          SONAR_STATUS: ${{ needs.tests.outputs.sonar_status }}
+          PODS_STATUS: ${{ steps.k8s_deploy.outputs.pods_status }}
+          REGISTRY_STATUS: ${{ needs.build.outputs.registry_status }}
+          ERR_4XX: ${{ steps.k8s_deploy.outputs.err_4xx }}
+          ERR_5XX: ${{ steps.k8s_deploy.outputs.err_5xx }}
         run: |
           {
             echo "## Dashboard de Observabilidad, Seguridad y Metricas CI/CD (EFT)"
             echo ""
             echo "| Metrica Clave | Valor Medido | Estado |"
             echo "| :--- | :--- | :---: |"
-            echo "| **Tiempo de pruebas y calidad** | ${{ needs.tests.outputs.duration_sec }} segundos | OK |"
-            echo "| **Tiempo de build Docker** | ${{ needs.build.outputs.build_duration }} segundos | OK |"
-            echo "| **Tiempo de despliegue K8s (KinD)** | ${{ steps.k8s_deploy.outputs.deploy_duration }} segundos | OK |"
-            echo "| **Tests ejecutados (JUnit + Cucumber)** | ${{ needs.tests.outputs.test_count }} pruebas automatizadas | PASS |"
-            echo "| **Cobertura de codigo (JaCoCo)** | ${{ needs.tests.outputs.coverage }}% (Umbral >= 70%) | PASS |"
-            echo "| **Analisis estatico (SonarQube Cloud)** | ${{ needs.tests.outputs.sonar_status }} | PASS |"
+            echo "| **Tiempo de pruebas y calidad** | ${TEST_DURATION} segundos | OK |"
+            echo "| **Tiempo de build Docker** | ${BUILD_DURATION} segundos | OK |"
+            echo "| **Tiempo de despliegue K8s (KinD)** | ${DEPLOY_DURATION} segundos | OK |"
+            echo "| **Tests ejecutados (JUnit + Cucumber)** | ${TEST_COUNT} pruebas automatizadas | PASS |"
+            echo "| **Cobertura de codigo (JaCoCo)** | ${COVERAGE}% (Umbral >= 70%) | PASS |"
+            echo "| **Analisis estatico (SonarQube Cloud)** | ${SONAR_STATUS} | PASS |"
             echo "| **Seguridad (Snyk + Trivy + Gitleaks)** | Dependencias, Imagen Docker, IaC y Secretos validados | PASS |"
-            echo "| **Orquestacion Kubernetes (KinD)** | ${{ steps.k8s_deploy.outputs.pods_status }} | UP |"
+            echo "| **Orquestacion Kubernetes (KinD)** | ${PODS_STATUS} | UP |"
             echo "| **Stack Compose + Prometheus** | 2/2 replicas UP + Prometheus (:9090) READY | UP |"
             echo "| **Service Mesh Istio** | Gateway, VirtualService y DestinationRule validados | PASS |"
-            echo "| **Container Registry** | ${{ needs.build.outputs.registry_status }} | OK |"
-            echo "| **Errores HTTP 4XX / 5XX** | ${{ steps.k8s_deploy.outputs.err_4xx }} / ${{ steps.k8s_deploy.outputs.err_5xx }} | OK |"
+            echo "| **Container Registry** | ${REGISTRY_STATUS} | OK |"
+            echo "| **Errores HTTP 4XX / 5XX** | ${ERR_4XX} / ${ERR_5XX} | OK |"
             echo "| **Commit trazable (SHA)** | \`${GITHUB_SHA}\` | TRAZABLE |"
             echo ""
             echo "### Distribucion de Tiempos del Pipeline (segundos)"
@@ -345,9 +385,9 @@ jobs:
             echo '```mermaid'
             echo 'pie showData'
             echo '    title Tiempos por Etapa del Pipeline CI/CD (segundos)'
-            echo '    "Tests + JaCoCo + Sonar" : ${{ needs.tests.outputs.duration_sec }}'
-            echo '    "Build Docker + Trivy" : ${{ needs.build.outputs.build_duration }}'
-            echo '    "Despliegue Kubernetes KinD" : ${{ steps.k8s_deploy.outputs.deploy_duration }}'
+            echo "    \"Tests + JaCoCo + Sonar\" : ${TEST_DURATION}"
+            echo "    \"Build Docker + Trivy\" : ${BUILD_DURATION}"
+            echo "    \"Despliegue Kubernetes KinD\" : ${DEPLOY_DURATION}"
             echo '```'
             echo ""
             echo "### Uso de Recursos por Contenedor (CPU y Memoria)"

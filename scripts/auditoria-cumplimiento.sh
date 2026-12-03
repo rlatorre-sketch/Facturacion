@@ -2,42 +2,29 @@
 set -euo pipefail
 
 FAIL=0
-check() {
-  local desc="$1"
-  local cmd="$2"
-  if eval "$cmd" >/dev/null 2>&1; then
-    echo "[PASS] $desc"
-  else
-    echo "[FAIL] $desc"
-    FAIL=$((FAIL + 1))
-  fi
-}
+pass() { echo "[PASS] $1"; }
+fail() { echo "[FAIL] $1"; FAIL=$((FAIL + 1)); }
 
 echo "=== Auditoria de Cumplimiento DevSecOps (EFT) ==="
 
-# 1. Seguridad de contenedor
-check "Dockerfile ejecuta usuario no-root" "grep -qE '^USER[[:space:]]+[^0r]' Dockerfile"
-check "Dockerfile define HEALTHCHECK" "grep -q '^HEALTHCHECK' Dockerfile"
+if grep -qE '^USER[[:space:]]+[^0r]' Dockerfile; then pass "Dockerfile ejecuta usuario no-root"; else fail "Dockerfile ejecuta usuario no-root"; fi
+if grep -q '^HEALTHCHECK' Dockerfile; then pass "Dockerfile define HEALTHCHECK"; else fail "Dockerfile define HEALTHCHECK"; fi
 
-# 2. Seguridad y observabilidad en Kubernetes
-check "K8s Deployment exige runAsNonRoot" "grep -q 'runAsNonRoot: true' k8s/deployment.yaml"
-check "K8s Deployment exige readOnlyRootFilesystem" "grep -q 'readOnlyRootFilesystem: true' k8s/deployment.yaml"
-check "K8s Deployment define readinessProbe y livenessProbe" "grep -q 'readinessProbe:' k8s/deployment.yaml && grep -q 'livenessProbe:' k8s/deployment.yaml"
-check "K8s Deployment define limites de recursos" "grep -q 'limits:' k8s/deployment.yaml"
-check "K8s Namespace habilita istio-injection" "grep -q 'istio-injection: enabled' k8s/namespace.yaml"
-check "K8s define HorizontalPodAutoscaler" "grep -q 'kind: HorizontalPodAutoscaler' k8s/hpa.yaml"
+if grep -q 'runAsNonRoot: true' k8s/deployment.yaml; then pass "K8s Deployment exige runAsNonRoot"; else fail "K8s Deployment exige runAsNonRoot"; fi
+if grep -q 'readOnlyRootFilesystem: true' k8s/deployment.yaml; then pass "K8s Deployment exige readOnlyRootFilesystem"; else fail "K8s Deployment exige readOnlyRootFilesystem"; fi
+if grep -q 'readinessProbe:' k8s/deployment.yaml && grep -q 'livenessProbe:' k8s/deployment.yaml; then pass "K8s Deployment define readinessProbe y livenessProbe"; else fail "K8s Deployment define readinessProbe y livenessProbe"; fi
+if grep -q 'limits:' k8s/deployment.yaml; then pass "K8s Deployment define limites de recursos"; else fail "K8s Deployment define limites de recursos"; fi
+if grep -q 'istio-injection: enabled' k8s/namespace.yaml; then pass "K8s Namespace habilita istio-injection"; else fail "K8s Namespace habilita istio-injection"; fi
+if grep -q 'kind: HorizontalPodAutoscaler' k8s/hpa.yaml; then pass "K8s define HorizontalPodAutoscaler"; else fail "K8s define HorizontalPodAutoscaler"; fi
 
-# 3. Service Mesh Istio
-check "Manifiestos Istio presentes (Gateway, VirtualService, DestinationRule)" "test -f istio/gateway.yaml && test -f istio/virtualservice.yaml && test -f istio/destinationrule.yaml"
+if [ -f istio/gateway.yaml ] && [ -f istio/virtualservice.yaml ] && [ -f istio/destinationrule.yaml ]; then pass "Manifiestos Istio presentes (Gateway, VirtualService, DestinationRule)"; else fail "Manifiestos Istio presentes"; fi
 
-# 4. Observabilidad y Dashboards
-check "Configuracion Prometheus presente" "test -f observability/prometheus.yml"
-check "Dashboards CloudWatch y Grafana presentes" "test -f observability/cloudwatch-dashboard.json && test -f observability/grafana-dashboard.json"
+if [ -f observability/prometheus.yml ]; then pass "Configuracion Prometheus presente"; else fail "Configuracion Prometheus presente"; fi
+if [ -f observability/cloudwatch-dashboard.json ] && [ -f observability/grafana-dashboard.json ]; then pass "Dashboards CloudWatch y Grafana presentes"; else fail "Dashboards CloudWatch y Grafana presentes"; fi
 
-# 5. Gobernanza y ausencia de secretos expuestos
-check "Dependabot y politica Snyk configurados" "test -f .github/dependabot.yml && test -f .snyk"
-check "No existen archivos secrets.txt en el repositorio" "test ! -f secrets.txt"
-check "No hay credenciales AWS hardcodeadas en codigo" "! grep -rnE 'AKIA[0-9A-Z]{16}' src/ k8s/ istio/ observability/ scripts/"
+if [ -f .github/dependabot.yml ] && [ -f .snyk ]; then pass "Dependabot y politica Snyk configurados"; else fail "Dependabot y politica Snyk configurados"; fi
+if [ ! -f secrets.txt ]; then pass "No existen archivos secrets.txt en el repositorio"; else fail "No existen archivos secrets.txt en el repositorio"; fi
+if ! grep -rnE 'AKIA[0-9A-Z]{16}' src/ k8s/ istio/ observability/ scripts/ >/dev/null 2>&1; then pass "No hay credenciales AWS hardcodeadas en codigo"; else fail "No hay credenciales AWS hardcodeadas en codigo"; fi
 
 echo "================================================="
 if [ "$FAIL" -gt 0 ]; then
