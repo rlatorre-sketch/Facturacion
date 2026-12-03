@@ -3,5 +3,5 @@ kind: Namespace
 metadata:
   name: ep02
   labels:
-    environment: production-simulated
-    project: talentoya-facturacion
+    app.kubernetes.io/part-of: facturacion-devops
+    istio-injection: enabled

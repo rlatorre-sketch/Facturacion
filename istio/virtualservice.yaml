@@ -1,0 +1,29 @@
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: facturacion-vs
+  namespace: ep02
+spec:
+  hosts:
+    - "*"
+  gateways:
+    - facturacion-gateway
+  http:
+    - match:
+        - uri:
+            prefix: /api
+        - uri:
+            prefix: /actuator
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: facturacion-svc
+            subset: v1
+            port:
+              number: 8080
+      timeout: 5s
+      retries:
+        attempts: 3
+        perTryTimeout: 2s
+        retryOn: 5xx,connect-failure,refused-stream
