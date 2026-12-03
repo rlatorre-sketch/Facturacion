@@ -149,3 +149,76 @@ En mi cabeza de primer semestre, uno cree que va a salir de acá sabiendo de tod
 Durante el desarrollo de este trabajo pude conocer distintas herramientas y conceptos relacionados con DevOps que aún no manejo con mucha profundidad. Algunos temas como GitHub, los procesos de CI/CD y las herramientas de análisis de código y seguridad, como Snyk, me resultaron difíciles de comprender, principalmente porque aún no he cursado algunas asignaturas que entregan conocimientos necesarios para entender mejor estos contenidos.
 
 Reconozco que tengo algunas dificultades y que necesito reforzar ciertos conocimientos de programación y otras materias para poder relacionar mejor los conceptos. Aun así, este trabajo me permitió acercarme a herramientas que probablemente serán importantes en mi futuro como desarrollador y comprender, al menos de manera general, cuál es su utilidad dentro de un proyecto de software. También pude entender que monitorear aspectos como la cobertura, las vulnerabilidades y el consumo de CPU y RAM permite tomar decisiones más informadas sobre los despliegues y la estabilidad de una aplicación.
+
+===========================================================================
+
+---
+
+# Evaluación Final Transversal (EFT) — Integración DevSecOps Completa
+
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=rlatorre-sketch_Facturacion&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=rlatorre-sketch_Facturacion)
+
+## 1. Modelos de Ramificación y Estrategia Elegida (IE1, IE2, IE5)
+
+### Comparativa de modelos colaborativos en la nube
+
+| Modelo | Estructura de ramas | Ventajas principales | Cuándo conviene aplicarlo |
+| :--- | :--- | :--- | :--- |
+| **Git Flow** | `main`, `develop`, `feature/*`, `release/*`, `hotfix/*` | Aislamiento claro entre producción, integración y correcciones urgentes; alta trazabilidad por versión. | Equipos con entregas planificadas, múltiples ambientes y necesidad de auditoría o hotfixes paralelos. |
+| **GitHub Flow** | `main` + ramas cortas de trabajo integradas vía Pull Request | Simple, rápido y directo hacia despliegue continuo; menor sobrecarga de merges. | Aplicaciones web SaaS con despliegues frecuentes a un único ambiente productivo. |
+| **Trunk-Based Development** | Rama principal única (`main`/`trunk`) con commits pequeños y *feature flags* | Minimiza conflictos de integración y acelera CI/CD al máximo. | Equipos maduros con alta automatización de pruebas y monitoreo continuo. |
+
+### Estructura, convenciones y flujo aplicado en este repositorio
+
+* **`main`:** Rama productiva protegida mediante **Branch Protection Rules** (exige Pull Request, revisión y aprobación de checks automáticos: `tests`, `compliance` y `security`).
+* **`develop`:** Rama de integración previa a producción; cada `push` dispara automáticamente el pipeline CI/CD.
+* **`feature/<descripcion>`:** Ramas temporales para nuevas capacidades (ej.: `feature/observabilidad-ep3`, `feature/eft-istio-kind-seguridad`), integradas mediante Pull Request.
+* **`hotfix/<descripcion>`:** Ramas de corrección rápida directa hacia `main` vía Pull Request (ej.: `hotfix/documentacion-branching-eft`).
+* **Convención de commits:** *Conventional Commits* (`feat:`, `fix:`, `docs:`, `chore:`) para mantener trazabilidad en el historial y `CHANGELOG.md`.
+
+**Justificación técnica de nuestra elección (redacción propia):**
+
+Elegimos Git Flow adaptado porque nos permite trabajar de forma más específica y ordenada. La rama develop nos sirve para desarrollar y equivocarnos sin afectar directamente la versión estable, mientras que feature/* nos permite trabajar por separado en las distintas partes del proyecto. En comparación con GitHub Flow y Trunk-Based, consideramos que esta estructura era más conveniente porque nos permitía organizar mejor el trabajo y separar el desarrollo de la versión estable.
+
+## 2. Evolución Técnica Integrada para la EFT
+
+* **Pruebas unitarias y de aceptación (IE7 / IE13):** JUnit 5 + **Cucumber BDD** (`FacturaSteps`) ejecutados en `mvn verify` y verificados además dentro de contenedor Docker (`maven:3.9-eclipse-temurin-21`), exigiendo cobertura **>= 70%** en JaCoCo (**100,00%** alcanzado).
+* **Análisis estático y seguridad con bloqueo (IE8 / IE9):**
+  * **SonarQube Cloud:** Análisis estático con Quality Gate bloqueante (`-Dsonar.qualitygate.wait=true`), evidenciado en Run `#30` (bloqueo real por alertas en workflow) y Run `#32` (aprobado con Rating A).
+  * **Snyk:** Escaneo de dependencias Maven con binario verificado por SHA-256 (bloqueo real evidenciado en Run `#22`).
+  * **Trivy + Gitleaks:** Escaneo de infraestructura como código (`k8s/`, `istio/`, `Dockerfile`), escaneo de la imagen Docker construida y detección de secretos expuestos.
+  * **Dependabot + `auditoria-cumplimiento.sh`:** Actualización continua de dependencias y validación automatizada de controles DevSecOps.
+* **Orquestación, Service Mesh y Observabilidad (IE10 / IE11 / IE12):**
+  * **Kubernetes real en CI (KinD):** Creación de clúster efímero, carga de imagen, despliegue de `k8s/` (`namespace`, `deployment` no-root con `readOnlyRootFilesystem`, `service`, `hpa` al 60% CPU) y verificación de `/actuator/health` y `/actuator/prometheus`.
+  * **Istio Service Mesh (`istio/`):** Manifiestos `Gateway`, `VirtualService` (timeout 5s y 3 reintentos) y `DestinationRule` (`ROUND_ROBIN` + *circuit breaker* por `outlierDetection`), validados con `kubeconform` y habilitados con `istio-injection: enabled`.
+  * **Monitoreo y Dashboards:** Stack local con **Prometheus** en `docker-compose.yml`, plantillas JSON para **AWS CloudWatch** y **Grafana**, más Dashboard dinámico con gráfico Mermaid generado en GitHub Actions.
+  * **Publicación de contenedores:** Publicación automática en **GitHub Container Registry (`ghcr.io`)** con soporte condicional para **Docker Hub** y **AWS ECR**.
+
+## 3. Resultados Verificados en Pipeline EFT (Run #32)
+
+| Métrica Clave | Valor Medido | Estado |
+| :--- | :--- | :---: |
+| **Tiempo de pruebas y calidad** | 20 segundos | OK |
+| **Tiempo de build Docker** | 46 segundos | OK |
+| **Tiempo de despliegue K8s (KinD)** | 83 segundos | OK |
+| **Tests ejecutados (JUnit + Cucumber)** | 20 pruebas automatizadas | PASS |
+| **Cobertura de código (JaCoCo)** | 100.00% (Umbral >= 70%) | PASS |
+| **Análisis estático (SonarQube Cloud)** | PASS (Quality Gate A) | PASS |
+| **Orquestación Kubernetes (KinD)** | 2/2 pods READY (`namespace ep02`) | UP |
+| **Stack Compose + Prometheus** | 2/2 réplicas UP + Prometheus (`:9090`) READY | UP |
+| **Errores HTTP 4XX / 5XX** | 0 / 0 | OK |
+| **Consumo de recursos (Compose)** | `facturacion-svc-1`: 221.8 MiB (43.33%) / `facturacion-svc-2`: 235.9 MiB (46.07%) / `prometheus`: 18.11 MiB | OK |
+
+## 4. Declaración de Uso de Inteligencia Artificial (EFT)
+
+En cumplimiento con las orientaciones de Duoc UC (https://bibliotecas.duoc.cl/ia), se declara el uso de **Google Gemini** como apoyo para estructuración de documentación técnica, diagnóstico de errores en GitHub Actions y revisión de manifiestos YAML (Kubernetes e Istio). Toda configuración fue probada, validada y ejecutada por el equipo en el repositorio y entorno de CI/CD. Las reflexiones individuales y justificaciones técnicas fueron redactadas de forma autónoma sin uso de IA.
+
+## 5. Reflexiones Individuales (EFT)
+
+* **Rodrigo Latorre:** 
+Es dificil imaginarse tanta cosa que usamos generalmente en el día a día sin darnos cuenta, estoy seguro que esto es solo una pincelada de todo lo que lleva atrás servicios de paginas de bancos o grandes casas comerciales, las paginas del estado o esas paginas que albergan cosas importantes de gente, además importante. 
+
+Trabajar el Pylant y automatizar, ponerle un tope al uso del procesador, al ram, usar secretos y a titulo muy personal, que fallase todo, tantas veces, para después intentar arreglar muchas veces cada cosa que no funciona, es dificil. Seré de la generación que aprenda y resuelva con IA y solo siento admiración por quienes aprendieron esto en otra epoca, en donde casi se decia que la letra con sangre entraba. 
+
+* **Armin:** 
+Durante el desarrollo del proyecto pude aprender más sobre el trabajo en equipo y la importancia de mantener un orden en el desarrollo. También pude conocer herramientas como Snyk, CloudWatch, Prometheus y Kubernetes, entendiendo de manera general para qué sirve cada una y cómo pueden ayudar a revisar la seguridad, monitorear el sistema y administrar la aplicación. Algunas partes me costaron más de lo esperado, pero me sirvió para ir entendiendo mejor cómo se relacionan estas herramientas con un proyecto real.
