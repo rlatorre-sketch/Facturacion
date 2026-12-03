@@ -5,6 +5,7 @@ metadata:
   namespace: ep02
   labels:
     app: facturacion-svc
+    version: v1
     tier: backend
 spec:
   replicas: 2
@@ -15,18 +16,24 @@ spec:
     metadata:
       labels:
         app: facturacion-svc
+        version: v1
         tier: backend
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/path: "/actuator/prometheus"
         prometheus.io/port: "8080"
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: facturacion-svc
-          # En despliegue AWS EKS el pipeline sustituye esta imagen por el URI de ECR con GITHUB_SHA
+          # En AWS EKS el pipeline sustituye esta imagen por el URI de ECR con GITHUB_SHA
           image: duoc/caso02-facturacion:1.0.0
           imagePullPolicy: IfNotPresent
           ports:
@@ -44,6 +51,13 @@ spec:
               memory: "512Mi"
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp-vol
+              mountPath: /tmp
           readinessProbe:
             httpGet:
               path: /actuator/health
@@ -58,3 +72,6 @@ spec:
             initialDelaySeconds: 35
             periodSeconds: 15
             failureThreshold: 3
+      volumes:
+        - name: tmp-vol
+          emptyDir: {}
