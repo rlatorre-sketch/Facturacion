@@ -139,9 +139,9 @@ jobs:
       - name: Escaneo de seguridad IaC (K8s, Istio, Dockerfile) con Trivy
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/work:ro" -w /work \
-            ghcr.io/aquasecurity/trivy:latest config --severity HIGH,CRITICAL k8s/ istio/ Dockerfile
+            ghcr.io/aquasecurity/trivy:latest config --skip-dirs target --severity HIGH,CRITICAL .
           docker run --rm -v "$GITHUB_WORKSPACE:/work:ro" -w /work \
-            ghcr.io/aquasecurity/trivy:latest config --severity CRITICAL --exit-code 1 k8s/ istio/ Dockerfile
+            ghcr.io/aquasecurity/trivy:latest config --skip-dirs target --severity CRITICAL --exit-code 1 .
 
   security:
     name: IE6 - Escaneo de Seguridad con Bloqueo (Snyk)
