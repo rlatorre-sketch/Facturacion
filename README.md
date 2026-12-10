@@ -217,7 +217,6 @@ En cumplimiento con las orientaciones de Duoc UC (https://bibliotecas.duoc.cl/ia
 
 * **Rodrigo Latorre:** 
 Es dificil imaginarse tanta cosa que usamos generalmente en el día a día sin darnos cuenta, estoy seguro que esto es solo una pincelada de todo lo que lleva atrás servicios de paginas de bancos o grandes casas comerciales, las paginas del estado o esas paginas que albergan cosas importantes de gente, además importante. 
-
 Trabajar el Pylant y automatizar, ponerle un tope al uso del procesador, al ram, usar secretos y a titulo muy personal, que fallase todo, tantas veces, para después intentar arreglar muchas veces cada cosa que no funciona, es dificil. Seré de la generación que aprenda y resuelva con IA y solo siento admiración por quienes aprendieron esto en otra epoca, en donde casi se decia que la letra con sangre entraba. 
 
 * **Armin:** 
